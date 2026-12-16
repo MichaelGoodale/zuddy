@@ -2,18 +2,13 @@ use std::hash::Hash;
 
 use recursive::recursive;
 
-use crate::{
-    SetFamily,
-    manager::{TempCache, ZddIndex},
-};
+use crate::SetFamily;
 
 impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
-    ///Removes all elements of every set in the [`SetFamily`] for which `f` returns `false`.
-    ///
-    ///Sets may become empty or duplicate after removal, the resulting [`SetFamily`] contains each
-    ///remaining set once.
+    ///Keep only elements in [`SetFamily`] where `f` is true.
     ///
     ///It is defined as `f.filter(p)` = { { x | x ∈ α ∧ p(x) } | α ∈ f }
+    ///
     ///```
     ///# use std::collections::BTreeSet;
     ///# use zuddy::{ZddHolder, SetFamily};
@@ -36,16 +31,15 @@ impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
     ///# Panics
     ///May panic if `self` is not a valid index in the [`ZddHolder`](crate::ZddHolder)
     #[must_use]
-    pub fn filter<F>(&self, f: F) -> SetFamily<'a, V>
+    #[recursive]
+    pub fn filter<F>(self, f: F) -> SetFamily<'a, V>
     where
         F: Fn(&V) -> bool + Send + Sync,
     {
-        let cache = self.manager().create_temporary_cache(self.n_nodes() * 2);
-        self.clone().filter_inner(&f, &cache)
+        self.filter_inner(&f)
     }
 
-    #[recursive]
-    fn filter_inner<F>(self, f: &F, cache: &TempCache<'a, V, ZddIndex<V>>) -> SetFamily<'a, V>
+    fn filter_inner<F>(self, f: &F) -> SetFamily<'a, V>
     where
         F: Fn(&V) -> bool + Send + Sync,
     {
@@ -53,23 +47,16 @@ impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
             return self;
         }
 
-        if let Some(r) = cache.get(&self.as_raw()) {
-            return r;
-        }
-
         let (value, lo, hi) = self.get().expect("Invalid index");
 
-        let lo = lo.filter_inner(f, cache);
-        let hi = hi.filter_inner(f, cache);
+        let lo = lo.filter_inner(f);
+        let hi = hi.filter_inner(f);
 
-        let r = if f(&value) {
+        if f(&value) {
             self.manager().get_node(value, lo, hi)
         } else {
             lo.union(hi)
-        };
-
-        cache.insert(self.as_raw(), r.clone());
-        r
+        }
     }
 }
 
