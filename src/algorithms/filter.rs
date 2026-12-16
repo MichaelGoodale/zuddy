@@ -2,7 +2,10 @@ use std::hash::Hash;
 
 use recursive::recursive;
 
-use crate::SetFamily;
+use crate::{
+    SetFamily,
+    manager::{TempCache, ZddIndex},
+};
 
 impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
     ///Keep only elements in [`SetFamily`] where `f` is true.
@@ -31,15 +34,16 @@ impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
     ///# Panics
     ///May panic if `self` is not a valid index in the [`ZddHolder`](crate::ZddHolder)
     #[must_use]
-    #[recursive]
-    pub fn filter<F>(self, f: F) -> SetFamily<'a, V>
+    pub fn filter<F>(&self, f: F) -> SetFamily<'a, V>
     where
         F: Fn(&V) -> bool + Send + Sync,
     {
-        self.filter_inner(&f)
+        let cache = self.manager().create_temporary_cache(self.n_nodes() * 2);
+        self.clone().filter_inner(&f, &cache)
     }
 
-    fn filter_inner<F>(self, f: &F) -> SetFamily<'a, V>
+    #[recursive]
+    fn filter_inner<F>(self, f: &F, cache: &TempCache<'a, V, ZddIndex<V>>) -> SetFamily<'a, V>
     where
         F: Fn(&V) -> bool + Send + Sync,
     {
@@ -47,16 +51,23 @@ impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
             return self;
         }
 
+        if let Some(r) = cache.get(&self.as_raw()) {
+            return r;
+        }
+
         let (value, lo, hi) = self.get().expect("Invalid index");
 
-        let lo = lo.filter_inner(f);
-        let hi = hi.filter_inner(f);
+        let lo = lo.filter_inner(f, cache);
+        let hi = hi.filter_inner(f, cache);
 
-        if f(&value) {
+        let r = if f(&value) {
             self.manager().get_node(value, lo, hi)
         } else {
             lo.union(hi)
-        }
+        };
+
+        cache.insert(self.as_raw(), r.clone());
+        r
     }
 }
 
@@ -108,5 +119,33 @@ mod tests {
         let members: Vec<Vec<u32>> = z.filter(|x| x % 2 == 1).members().collect();
 
         assert_eq!(members, vec![vec![]]);
+    }
+
+    #[test]
+    fn filter_on_dense_zdd() {
+        let holder = ZddHolder::<u32>::new();
+
+        let zdd = holder.all_subsets(0..12);
+        let filtered = zdd.filter(|x| x % 2 == 0);
+
+        let actual: BTreeSet<BTreeSet<u32>> = filtered.members().map(BTreeSet::from_iter).collect();
+        let expected: BTreeSet<BTreeSet<u32>> = holder
+            .all_subsets((0..12).step_by(2))
+            .members()
+            .map(BTreeSet::from_iter)
+            .collect();
+
+        assert_eq!(actual, expected);
+        assert_eq!(actual.len(), 64);
+
+        let identity: BTreeSet<BTreeSet<u32>> = zdd
+            .filter(|_| true)
+            .members()
+            .map(BTreeSet::from_iter)
+            .collect();
+        let original: BTreeSet<BTreeSet<u32>> = zdd.members().map(BTreeSet::from_iter).collect();
+
+        assert_eq!(identity, original);
+        assert_eq!(original.len(), 4096);
     }
 }
