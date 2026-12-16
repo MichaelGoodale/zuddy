@@ -10,7 +10,7 @@ use crate::{
 impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
     ///Keep only elements in [`SetFamily`] where `f` is true.
     ///
-    ///It is defined as `f.filter(p)` = { { x | x ∈ α ∧ p(x) } | α ∈ f }
+    ///It is defined as `f.filter_elements(p)` = { { x | x ∈ α ∧ p(x) } | α ∈ f }
     ///
     ///```
     ///# use std::collections::BTreeSet;
@@ -25,7 +25,7 @@ impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
     /// sets.insert(BTreeSet::new());
     ///
     /// let z = SetFamily::from_sets(sets, &holder);
-    /// let filtered = z.filter(|x| x % 2 == 1);
+    /// let filtered = z.filter_elements(|x| x % 2 == 1);
     ///
     /// let members: Vec<Vec<i32>> = filtered.members().collect();
     /// assert_eq!(members, vec![vec![1], vec![3], vec![]]);
@@ -34,16 +34,20 @@ impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
     ///# Panics
     ///May panic if `self` is not a valid index in the [`ZddHolder`](crate::ZddHolder)
     #[must_use]
-    pub fn filter<F>(&self, f: F) -> SetFamily<'a, V>
+    pub fn filter_elements<F>(&self, f: F) -> SetFamily<'a, V>
     where
         F: Fn(&V) -> bool + Send + Sync,
     {
         let cache = self.manager().create_temporary_cache(self.n_nodes() * 2);
-        self.clone().filter_inner(&f, &cache)
+        self.clone().filter_elements_inner(&f, &cache)
     }
 
     #[recursive]
-    fn filter_inner<F>(self, f: &F, cache: &TempCache<'a, V, ZddIndex<V>>) -> SetFamily<'a, V>
+    fn filter_elements_inner<F>(
+        self,
+        f: &F,
+        cache: &TempCache<'a, V, ZddIndex<V>>,
+    ) -> SetFamily<'a, V>
     where
         F: Fn(&V) -> bool + Send + Sync,
     {
@@ -57,8 +61,8 @@ impl<'a, V: Hash + Ord + Eq + Clone + Send + Sync> SetFamily<'a, V> {
 
         let (value, lo, hi) = self.get().expect("Invalid index");
 
-        let lo = lo.filter_inner(f, cache);
-        let hi = hi.filter_inner(f, cache);
+        let lo = lo.filter_elements_inner(f, cache);
+        let hi = hi.filter_elements_inner(f, cache);
 
         let r = if f(&value) {
             self.manager().get_node(value, lo, hi)
@@ -88,7 +92,7 @@ mod tests {
         sets.insert(BTreeSet::new());
 
         let z = SetFamily::from_sets(sets, &holder);
-        let members: Vec<Vec<i32>> = z.filter(|x| x % 2 == 1).members().collect();
+        let members: Vec<Vec<i32>> = z.filter_elements(|x| x % 2 == 1).members().collect();
 
         assert_eq!(members, vec![vec![1], vec![3], vec![]]);
     }
@@ -102,7 +106,7 @@ mod tests {
         sets.insert(BTreeSet::from(['b']));
 
         let z = SetFamily::from_sets(sets, &holder);
-        let members: Vec<Vec<char>> = z.filter(|_| true).members().collect();
+        let members: Vec<Vec<char>> = z.filter_elements(|_| true).members().collect();
 
         assert_eq!(members, vec![vec!['a', 'b'], vec!['b']]);
     }
@@ -116,9 +120,24 @@ mod tests {
         sets.insert(BTreeSet::from([4]));
 
         let z = SetFamily::from_sets(sets, &holder);
-        let members: Vec<Vec<u32>> = z.filter(|x| x % 2 == 1).members().collect();
+        let members: Vec<Vec<u32>> = z.filter_elements(|x| x % 2 == 1).members().collect();
 
         assert_eq!(members, vec![vec![]]);
+    }
+
+    #[test]
+    fn filter_deduplicates_colliding_sets() {
+        let holder = ZddHolder::<i32>::new();
+
+        let mut sets = BTreeSet::new();
+        sets.insert(BTreeSet::from([1, 2]));
+        sets.insert(BTreeSet::from([1, 3]));
+        sets.insert(BTreeSet::from([2]));
+
+        let z = SetFamily::from_sets(sets, &holder);
+        let members: Vec<Vec<i32>> = z.filter_elements(|x| x % 2 == 1).members().collect();
+
+        assert_eq!(members, vec![vec![1, 3], vec![1], vec![]]);
     }
 
     #[test]
@@ -126,7 +145,7 @@ mod tests {
         let holder = ZddHolder::<u32>::new();
 
         let zdd = holder.all_subsets(0..12);
-        let filtered = zdd.filter(|x| x % 2 == 0);
+        let filtered = zdd.filter_elements(|x| x % 2 == 0);
 
         let actual: BTreeSet<BTreeSet<u32>> = filtered.members().map(BTreeSet::from_iter).collect();
         let expected: BTreeSet<BTreeSet<u32>> = holder
@@ -139,7 +158,7 @@ mod tests {
         assert_eq!(actual.len(), 64);
 
         let identity: BTreeSet<BTreeSet<u32>> = zdd
-            .filter(|_| true)
+            .filter_elements(|_| true)
             .members()
             .map(BTreeSet::from_iter)
             .collect();
