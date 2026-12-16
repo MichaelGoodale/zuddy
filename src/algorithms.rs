@@ -4,6 +4,7 @@
 //!  - [`SetFamily::min_weight`]
 //!  - [`SetFamily::minimal_sets`]
 
+mod filter;
 mod max_weight;
 mod minimum_cutoff;
 mod subset_cover;
