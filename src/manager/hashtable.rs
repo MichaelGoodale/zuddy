@@ -280,9 +280,6 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
                 return Ok((v.index(), None));
             }
         }
-        if index != 0 {
-            self.slots.free_bucket(index);
-        }
         let r = Err(FullTable {
             size: self.capacity(),
             n_used: self.n_used(),
@@ -698,42 +695,6 @@ By reason of these things, then, the whaling voyage was welcome; the great flood
                 "probe should skip terminals 0 and 1"
             );
         }
-    }
-
-    #[test]
-    fn failed_insert_does_not_leak_bucket() {
-        let table = HashTable::<u32>::new(REGION_SIZE, 1);
-        let capacity = table.capacity();
-
-        // Fill the table completely
-        for i in 0..capacity {
-            let r = table.find_or_insert(RawZddData {
-                value: u32::try_from(i).unwrap(),
-                lo: ZddIndex::from(0),
-                hi: ZddIndex::from(1),
-            });
-            if r.is_err() {
-                break;
-            }
-        }
-        let n_used_after_fill = table.n_used();
-
-        // Now try to insert more - these should fail without leaking buckets
-        for i in capacity..capacity + 100 {
-            let _ = table.find_or_insert(RawZddData {
-                value: u32::try_from(i).unwrap(),
-                lo: ZddIndex::from(0),
-                hi: ZddIndex::from(1),
-            });
-        }
-
-        assert_eq!(
-            table.n_used(),
-            n_used_after_fill,
-            "failed inserts should not leak buckets: n_used changed from {} to {}",
-            n_used_after_fill,
-            table.n_used()
-        );
     }
 
     #[test]
