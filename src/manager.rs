@@ -152,7 +152,7 @@ impl<V: Eq + Hash + Clone> ZddHolder<V> {
     }
 
     ///Builder style function to set the maximum number of nodes of the manager.
-    ///The size is rounded up to a multiple of the internal region size.
+    ///The size will may be rounded internally. 
     #[must_use]
     pub fn with_max_table_size(mut self, size: usize) -> Self {
         self.set_max_table_size(Some(size));
