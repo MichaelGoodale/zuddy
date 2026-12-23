@@ -212,7 +212,7 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
         ProbeSlots {
             s: self.bucket_start(h),
             n_slots: n,
-            left: n,
+            left: n.saturating_sub(2),
         }
     }
 
@@ -280,6 +280,9 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
                 return Ok((v.index(), None));
             }
         }
+        if index != 0 {
+            self.slots.free_bucket(index);
+        }
         let r = Err(FullTable {
             size: self.capacity(),
             n_used: self.n_used(),
@@ -291,6 +294,12 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
 
     ///Empties the hashtable except for keys in `except`
     pub(super) fn clear(&self, except: &[usize], resize_to: Option<usize>) {
+        let resize_to = resize_to.map(|s| {
+            s.max(REGION_SIZE)
+                .div_ceil(REGION_SIZE)
+                .max(1)
+                .saturating_mul(REGION_SIZE)
+        });
         let size = resize_to.unwrap_or(self.capacity());
 
         unsafe {
@@ -665,5 +674,107 @@ By reason of these things, then, the whaling voyage was welcome; the great flood
                 hi: ZddIndex::from(0),
             });
         }
+    }
+
+    #[test]
+    fn probe_slots_yields_each_usable_slot_exactly_once() {
+        let table = HashTable::<char>::new(REGION_SIZE * 4, 1);
+        let n = table.capacity();
+        for h in [0u32, 1, 12345, u32::MAX >> 8] {
+            let slots: Vec<usize> = table.probe_slots(h).collect();
+            assert_eq!(
+                slots.len(),
+                n - 2,
+                "probe should yield exactly n-2 slots for hash {h}"
+            );
+            let unique: HashSet<_> = slots.iter().collect();
+            assert_eq!(
+                unique.len(),
+                n - 2,
+                "probe should not repeat slots for hash {h}"
+            );
+            assert!(
+                !slots.contains(&0) && !slots.contains(&1),
+                "probe should skip terminals 0 and 1"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_insert_does_not_leak_bucket() {
+        let table = HashTable::<u32>::new(REGION_SIZE, 1);
+        let capacity = table.capacity();
+
+        // Fill the table completely
+        for i in 0..capacity {
+            let r = table.find_or_insert(RawZddData {
+                value: i as u32,
+                lo: ZddIndex::from(0),
+                hi: ZddIndex::from(1),
+            });
+            if r.is_err() {
+                break;
+            }
+        }
+        let n_used_after_fill = table.n_used();
+
+        // Now try to insert more - these should fail without leaking buckets
+        for i in capacity..capacity + 100 {
+            let _ = table.find_or_insert(RawZddData {
+                value: i as u32,
+                lo: ZddIndex::from(0),
+                hi: ZddIndex::from(1),
+            });
+        }
+
+        assert_eq!(
+            table.n_used(),
+            n_used_after_fill,
+            "failed inserts should not leak buckets: n_used changed from {} to {}",
+            n_used_after_fill,
+            table.n_used()
+        );
+    }
+
+    #[test]
+    fn clear_with_non_region_multiple_resize_to_is_safe() {
+        let table = HashTable::<u32>::new(REGION_SIZE, 1);
+
+        // Insert some data
+        for i in 0..100u32 {
+            table
+                .find_or_insert(RawZddData {
+                    value: i,
+                    lo: ZddIndex::from(0),
+                    hi: ZddIndex::from(1),
+                })
+                .expect("table should have space");
+        }
+
+        // Clear with a resize_to that is NOT a multiple of REGION_SIZE
+        // This should be rounded up internally and not cause OOB
+        table.clear(&[], Some(600));
+
+        // Table should still be usable
+        assert!(table.capacity() >= 600);
+        for i in 0..50u32 {
+            table
+                .find_or_insert(RawZddData {
+                    value: i + 1000,
+                    lo: ZddIndex::from(0),
+                    hi: ZddIndex::from(1),
+                })
+                .expect("table should accept new inserts after resize");
+        }
+    }
+
+    #[test]
+    fn clear_with_tiny_resize_to_rounds_up_to_region_size() {
+        let table = HashTable::<u32>::new(REGION_SIZE, 1);
+        table.clear(&[], Some(1));
+        assert!(
+            table.capacity() >= REGION_SIZE,
+            "resize_to=1 should round up to at least REGION_SIZE"
+        );
     }
 }

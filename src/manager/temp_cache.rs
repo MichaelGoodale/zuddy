@@ -42,15 +42,11 @@ where
 {
     fn clear_if_not_current(&self) {
         let our_gen = self.generation.load(Ordering::Acquire);
-        if self.holder.current_generation() != our_gen
+        let holder_gen = self.holder.current_generation();
+        if holder_gen != our_gen
             && self
                 .generation
-                .compare_exchange(
-                    our_gen,
-                    self.holder.current_generation(),
-                    Ordering::Release,
-                    Ordering::Relaxed,
-                )
+                .compare_exchange(our_gen, holder_gen, Ordering::Release, Ordering::Relaxed)
                 .is_ok()
         {
             self.cache.clear();
@@ -305,6 +301,56 @@ mod tests {
             assert!(
                 size < base + 4096 + 2 * entry_size,
                 "size {size} escaped the cap at insert {i}"
+            );
+        }
+    }
+
+    ///After GC, the temp cache generation must be updated to match the holder's
+    ///generation in a single atomic step (no double-read race).
+    #[test]
+    fn temp_cache_generation_updated_consistently_after_gc() {
+        let holder = ZddHolder::<usize>::new();
+        let cache: TempCache<'_, usize, usize, usize> =
+            holder.create_temporary_cache(1024_usize.next_power_of_two());
+
+        cache.insert(1, 1);
+        assert_eq!(cache.get(&1), Some(1));
+
+        let gen_before = holder.current_generation();
+        holder.gc(false);
+        let gen_after = holder.current_generation();
+        assert!(gen_after > gen_before, "GC should increment generation");
+
+        // After a get (which triggers clear_if_not_current), the cache's
+        // generation should match the holder's generation
+        let _ = cache.get(&1);
+        assert_eq!(
+            cache.generation.load(Ordering::Acquire),
+            holder.current_generation(),
+            "cache generation should match holder generation after sync"
+        );
+    }
+
+    ///Multiple GCs in a row should each invalidate the cache exactly once.
+    #[test]
+    fn temp_cache_multiple_gcs_tracked_correctly() {
+        let holder = ZddHolder::<usize>::new();
+        let cache: TempCache<'_, usize, usize, usize> =
+            holder.create_temporary_cache(1024_usize.next_power_of_two());
+
+        for round in 0..5 {
+            cache.insert(round, round);
+            assert_eq!(cache.get(&round), Some(round));
+            holder.gc(false);
+            assert_eq!(
+                cache.get(&round),
+                None,
+                "cache should be invalidated after GC round {round}"
+            );
+            assert_eq!(
+                cache.generation.load(Ordering::Acquire),
+                holder.current_generation(),
+                "generation mismatch after GC round {round}"
             );
         }
     }
