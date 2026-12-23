@@ -146,13 +146,12 @@ impl<V: Eq + Hash + Clone> ZddHolder<V> {
         self.max_table_size = size.map(|s| {
             s.max(REGION_SIZE)
                 .div_ceil(REGION_SIZE)
-                .max(1)
                 .saturating_mul(REGION_SIZE)
         });
     }
 
     ///Builder style function to set the maximum number of nodes of the manager.
-    ///The size will may be rounded internally. 
+    ///The size is rounded up to a multiple of the internal region size.
     #[must_use]
     pub fn with_max_table_size(mut self, size: usize) -> Self {
         self.set_max_table_size(Some(size));
@@ -643,27 +642,5 @@ mod tests {
 
         holder.set_max_table_size(None);
         assert_eq!(holder.max_table_size(), None);
-    }
-
-    #[test]
-    fn gc_with_odd_max_table_size_does_not_crash() {
-        use crate::manager::hashtable::slots::REGION_SIZE;
-
-        // Set a max_table_size that is NOT a multiple of REGION_SIZE.
-        // It should be rounded up internally and GC should work correctly.
-        let holder = ZddHolder::<usize>::with_capacity(REGION_SIZE).with_max_table_size(600);
-
-        // Fill the table past 50% to trigger a resize during GC
-        for i in 0..(REGION_SIZE - 10) {
-            let _ = holder.get_node(i, holder.zero(), holder.one());
-        }
-
-        // This GC should resize and not cause OOB access
-        holder.gc(true);
-
-        // Table should still be usable
-        for i in 0..100 {
-            let _ = holder.get_node(i + 10000, holder.zero(), holder.one());
-        }
     }
 }

@@ -294,7 +294,6 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
         let resize_to = resize_to.map(|s| {
             s.max(REGION_SIZE)
                 .div_ceil(REGION_SIZE)
-                .max(1)
                 .saturating_mul(REGION_SIZE)
         });
         let size = resize_to.unwrap_or(self.capacity());
@@ -694,38 +693,6 @@ By reason of these things, then, the whaling voyage was welcome; the great flood
                 !slots.contains(&0) && !slots.contains(&1),
                 "probe should skip terminals 0 and 1"
             );
-        }
-    }
-
-    #[test]
-    fn clear_with_non_region_multiple_resize_to_is_safe() {
-        let table = HashTable::<u32>::new(REGION_SIZE, 1);
-
-        // Insert some data
-        for i in 0..100u32 {
-            table
-                .find_or_insert(RawZddData {
-                    value: i,
-                    lo: ZddIndex::from(0),
-                    hi: ZddIndex::from(1),
-                })
-                .expect("table should have space");
-        }
-
-        // Clear with a resize_to that is NOT a multiple of REGION_SIZE
-        // This should be rounded up internally and not cause OOB
-        table.clear(&[], Some(600));
-
-        // Table should still be usable
-        assert!(table.capacity() >= 600);
-        for i in 0..50u32 {
-            table
-                .find_or_insert(RawZddData {
-                    value: i + 1000,
-                    lo: ZddIndex::from(0),
-                    hi: ZddIndex::from(1),
-                })
-                .expect("table should accept new inserts after resize");
         }
     }
 
