@@ -23,7 +23,7 @@ pub(crate) use raw::ZddIndex;
 use uuid::Uuid;
 
 use crate::{
-    manager::hashtable::{HashTable, slots::REGION_SIZE},
+    manager::hashtable::{HashTable, round_up_to_region_size},
     utils::UsizeOrPositiveInfinity,
 };
 
@@ -143,11 +143,7 @@ impl<V: Eq + Hash + Clone> ZddHolder<V> {
     ///Changes the maximum number of nodes in the manager. If `None`, there is no size limit.
     ///The size is rounded up to a multiple of the internal region size.
     pub fn set_max_table_size(&mut self, size: Option<usize>) {
-        self.max_table_size = size.map(|s| {
-            s.max(REGION_SIZE)
-                .div_ceil(REGION_SIZE)
-                .saturating_mul(REGION_SIZE)
-        });
+        self.max_table_size = size.map(round_up_to_region_size);
     }
 
     ///Builder style function to set the maximum number of nodes of the manager.

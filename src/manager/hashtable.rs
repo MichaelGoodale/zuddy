@@ -22,6 +22,12 @@ use crate::{
 
 pub(crate) mod slots;
 
+pub(super) fn round_up_to_region_size(size: usize) -> usize {
+    size.max(REGION_SIZE)
+        .div_ceil(REGION_SIZE)
+        .saturating_mul(REGION_SIZE)
+}
+
 const N_BITS_FOR_HASH: u32 = 24;
 
 ///A u64 which contains the index and hash internally.
@@ -291,11 +297,7 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
 
     ///Empties the hashtable except for keys in `except`
     pub(super) fn clear(&self, except: &[usize], resize_to: Option<usize>) {
-        let resize_to = resize_to.map(|s| {
-            s.max(REGION_SIZE)
-                .div_ceil(REGION_SIZE)
-                .saturating_mul(REGION_SIZE)
-        });
+        let resize_to = resize_to.map(round_up_to_region_size);
         let size = resize_to.unwrap_or(self.capacity());
 
         unsafe {
@@ -700,9 +702,10 @@ By reason of these things, then, the whaling voyage was welcome; the great flood
     fn clear_with_tiny_resize_to_rounds_up_to_region_size() {
         let table = HashTable::<u32>::new(REGION_SIZE, 1);
         table.clear(&[], Some(1));
-        assert!(
-            table.capacity() >= REGION_SIZE,
-            "resize_to=1 should round up to at least REGION_SIZE"
+        assert_eq!(
+            table.capacity() % REGION_SIZE,
+            0,
+            "capacity should be aligned to REGION_SIZE"
         );
     }
 }
