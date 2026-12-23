@@ -708,7 +708,7 @@ By reason of these things, then, the whaling voyage was welcome; the great flood
         // Fill the table completely
         for i in 0..capacity {
             let r = table.find_or_insert(RawZddData {
-                value: i as u32,
+                value: u32::try_from(i).unwrap(),
                 lo: ZddIndex::from(0),
                 hi: ZddIndex::from(1),
             });
@@ -721,7 +721,7 @@ By reason of these things, then, the whaling voyage was welcome; the great flood
         // Now try to insert more - these should fail without leaking buckets
         for i in capacity..capacity + 100 {
             let _ = table.find_or_insert(RawZddData {
-                value: i as u32,
+                value: u32::try_from(i).unwrap(),
                 lo: ZddIndex::from(0),
                 hi: ZddIndex::from(1),
             });
