@@ -22,7 +22,10 @@ use raw::RawZddData;
 pub(crate) use raw::ZddIndex;
 use uuid::Uuid;
 
-use crate::{manager::hashtable::HashTable, utils::UsizeOrPositiveInfinity};
+use crate::{
+    manager::hashtable::{HashTable, round_up_to_region_size},
+    utils::UsizeOrPositiveInfinity,
+};
 
 use super::{ONE_IDX, Operations, SetFamily, ZERO_IDX};
 
@@ -138,14 +141,16 @@ impl<V: Eq + Hash + Clone> ZddHolder<V> {
     }
 
     ///Changes the maximum number of nodes in the manager. If `None`, there is no size limit.
+    ///The size is rounded up to a multiple of the internal region size.
     pub fn set_max_table_size(&mut self, size: Option<usize>) {
-        self.max_table_size = size;
+        self.max_table_size = size.map(round_up_to_region_size);
     }
 
-    ///Builder style function to set the maximum number of nodes of the manager
+    ///Builder style function to set the maximum number of nodes of the manager.
+    ///The size is rounded up to a multiple of the internal region size.
     #[must_use]
     pub fn with_max_table_size(mut self, size: usize) -> Self {
-        self.max_table_size = Some(size);
+        self.set_max_table_size(Some(size));
         self
     }
 
@@ -609,5 +614,29 @@ mod tests {
         fill_caches(&holder);
         let size = holder.regular_cache_size();
         assert!(size < base + 4096 + 1000, "size {size} escaped the cap");
+    }
+
+    #[test]
+    fn max_table_size_rounds_up_to_region_multiple() {
+        use crate::manager::hashtable::slots::REGION_SIZE;
+
+        let holder = ZddHolder::<usize>::new().with_max_table_size(1);
+        assert_eq!(holder.max_table_size(), Some(REGION_SIZE));
+
+        let holder = ZddHolder::<usize>::new().with_max_table_size(REGION_SIZE);
+        assert_eq!(holder.max_table_size(), Some(REGION_SIZE));
+
+        let holder = ZddHolder::<usize>::new().with_max_table_size(REGION_SIZE + 1);
+        assert_eq!(holder.max_table_size(), Some(2 * REGION_SIZE));
+
+        let holder = ZddHolder::<usize>::new().with_max_table_size(600);
+        assert_eq!(holder.max_table_size(), Some(2 * REGION_SIZE));
+
+        let mut holder = ZddHolder::<usize>::new();
+        holder.set_max_table_size(Some(100));
+        assert_eq!(holder.max_table_size(), Some(REGION_SIZE));
+
+        holder.set_max_table_size(None);
+        assert_eq!(holder.max_table_size(), None);
     }
 }

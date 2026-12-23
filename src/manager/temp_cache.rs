@@ -42,15 +42,11 @@ where
 {
     fn clear_if_not_current(&self) {
         let our_gen = self.generation.load(Ordering::Acquire);
-        if self.holder.current_generation() != our_gen
+        let holder_gen = self.holder.current_generation();
+        if holder_gen != our_gen
             && self
                 .generation
-                .compare_exchange(
-                    our_gen,
-                    self.holder.current_generation(),
-                    Ordering::Release,
-                    Ordering::Relaxed,
-                )
+                .compare_exchange(our_gen, holder_gen, Ordering::Release, Ordering::Relaxed)
                 .is_ok()
         {
             self.cache.clear();

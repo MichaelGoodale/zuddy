@@ -22,6 +22,12 @@ use crate::{
 
 pub(crate) mod slots;
 
+pub(super) fn round_up_to_region_size(size: usize) -> usize {
+    size.max(REGION_SIZE)
+        .div_ceil(REGION_SIZE)
+        .saturating_mul(REGION_SIZE)
+}
+
 const N_BITS_FOR_HASH: u32 = 24;
 
 ///A u64 which contains the index and hash internally.
@@ -212,7 +218,7 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
         ProbeSlots {
             s: self.bucket_start(h),
             n_slots: n,
-            left: n,
+            left: n.saturating_sub(2),
         }
     }
 
@@ -291,6 +297,7 @@ impl<V: Clone + Hash + Eq> HashTable<V> {
 
     ///Empties the hashtable except for keys in `except`
     pub(super) fn clear(&self, except: &[usize], resize_to: Option<usize>) {
+        let resize_to = resize_to.map(round_up_to_region_size);
         let size = resize_to.unwrap_or(self.capacity());
 
         unsafe {
@@ -665,5 +672,40 @@ By reason of these things, then, the whaling voyage was welcome; the great flood
                 hi: ZddIndex::from(0),
             });
         }
+    }
+
+    #[test]
+    fn probe_slots_yields_each_usable_slot_exactly_once() {
+        let table = HashTable::<char>::new(REGION_SIZE * 4, 1);
+        let n = table.capacity();
+        for h in [0u32, 1, 12345, u32::MAX >> 8] {
+            let slots: Vec<usize> = table.probe_slots(h).collect();
+            assert_eq!(
+                slots.len(),
+                n - 2,
+                "probe should yield exactly n-2 slots for hash {h}"
+            );
+            let unique: HashSet<_> = slots.iter().collect();
+            assert_eq!(
+                unique.len(),
+                n - 2,
+                "probe should not repeat slots for hash {h}"
+            );
+            assert!(
+                !slots.contains(&0) && !slots.contains(&1),
+                "probe should skip terminals 0 and 1"
+            );
+        }
+    }
+
+    #[test]
+    fn clear_with_tiny_resize_to_rounds_up_to_region_size() {
+        let table = HashTable::<u32>::new(REGION_SIZE, 1);
+        table.clear(&[], Some(1));
+        assert_eq!(
+            table.capacity() % REGION_SIZE,
+            0,
+            "capacity should be aligned to REGION_SIZE"
+        );
     }
 }
